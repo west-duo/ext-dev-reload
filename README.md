@@ -21,7 +21,7 @@ npm 에는 올리지 않았습니다. GitHub 태그로 받습니다.
 allow-git=root
 ```
 
-npm 12.2.3 의 `npm ci` 로 확인했습니다. 아래 `npx github:…` 명령도 똑같이 막힙니다. `package.json` 이 없는 확장이라면 `npx --allow-git=root github:…` 처럼 옵션으로 주면 됩니다. 이 옵션은 npm 12 의 소스로만 확인했고, 직접 실행해 보지는 않았습니다.
+npm 12.2.3 의 `npm ci` 로 확인했습니다. 아래 `npx github:…` 명령도 똑같이 막힙니다. `package.json` 이 없는 확장이라면 `npx --allow-git=root github:…` 처럼 옵션으로 주면 됩니다. 이것도 npm 12.2.3 에서 확인했습니다.
 
 ### 빌드 도구가 있는 확장
 
@@ -35,7 +35,7 @@ npm 12.2.3 의 `npm ci` 로 확인했습니다. 아래 `npx github:…` 명령�
     "build:dev": "npm run build && ext-dev-reload apply dist --name my-extension"
   },
   "devDependencies": {
-    "@west-duo/ext-dev-reload": "github:west-duo/ext-dev-reload#v0.1.0"
+    "@west-duo/ext-dev-reload": "github:west-duo/ext-dev-reload#v0.1.1"
   }
 }
 ```
@@ -47,7 +47,7 @@ npm 12.2.3 의 `npm ci` 로 확인했습니다. 아래 `npx github:…` 명령�
 소스 폴더는 그대로 두고 사본을 만듭니다. 크롬에는 `dist-dev` 를 「압축해제된 확장 프로그램을 로드합니다」로 올립니다.
 
 ```sh
-npx github:west-duo/ext-dev-reload#v0.1.0 apply . --name my-extension --out dist-dev
+npx github:west-duo/ext-dev-reload#v0.1.1 apply . --name my-extension --out dist-dev
 ```
 
 폴더가 달라지므로 확장 ID 도 달라지고, 저장된 데이터는 따로 쌓입니다.
@@ -83,6 +83,7 @@ document.documentElement.getAttribute('data-dev-reload-my-extension')
 | `stale` | 확장이 이미 새로고침돼 이 탭의 신호는 닿지 않습니다. 탭을 새로 연 뒤 다시 보냅니다 |
 | 없음 | 개발용 빌드가 아니거나, 확장이 꺼졌거나, 신호를 받는 주소가 아닙니다 |
 
+- **새 탭에서 새 빌드 값을 확인할 때까지, 신호를 보낸 탭은 닫거나 새로고침하지 마세요.** 신호가 확장에 닿기 전에 탭이 사라지면 `reloading` 으로 보였더라도 새로고침되지 않습니다. 새 탭의 값이 그대로면 그 새 탭에서 다시 보냅니다.
 - 신호를 받는 주소는 확장의 `content_scripts` 주소와 같습니다. 콘텐츠 스크립트가 없는 확장은 `http://localhost/*` 와 `http://127.0.0.1/*` 입니다. `--match <주소 패턴>` 으로 바꿀 수 있고 여러 번 줄 수 있습니다.
 - 확장이 여럿이면 `--name` 이 맞는 것만 새로고침됩니다.
 - Claude in Chrome 으로 신호를 보내면 그 호출이 `Cannot access a chrome-extension:// URL of different extension` 오류로 끝날 수 있습니다. 새로 연 탭에서 처음 보낸 신호라면 전달된 것이니, 새 탭을 열어 빌드 값을 확인하세요. 신호를 보낸 탭은 그 도구로 더 읽지 못하고 다음 신호도 전달하지 못합니다. 신호는 매번 새로 연 탭에서 보내고, 새 탭의 값이 그대로면 그 새 탭에서 다시 보냅니다.
@@ -105,19 +106,29 @@ ext-dev-reload check my-extension-1.2.3.zip
 - `manifest.json`: 위 콘텐츠 스크립트 하나, 그 페이지를 여는 `web_accessible_resources` 하나, `version_name`
 - 확장의 `content_security_policy` 에 `frame-ancestors` 가 있으면 개발용에서만 뺍니다. 새로고침을 맡는 페이지가 웹 페이지 안의 보이지 않는 틀로 열리기 때문입니다.
 
-서비스 워커는 건드리지 않습니다. 워커가 깨진 빌드가 올라가도 다음 빌드로 새로고침할 수 있습니다. 매니페스트가 가리키는 파일이 빠진 빌드는 크롬이 확장을 내려 버리므로 `apply` 가 거절합니다.
+서비스 워커는 건드리지 않습니다. 워커가 깨진 빌드가 올라가도 다음 빌드로 새로고침할 수 있습니다.
 
 신호를 받는 주소의 페이지라면 누구나 개발용 확장을 새로고침시킬 수 있습니다. 할 수 있는 일은 새로고침뿐이지만, 개발용 폴더를 다른 사람에게 나눠 주지는 마세요.
 
+### 크롬이 거절하는 빌드
+
+크롬이 거절하는 빌드를 새로고침하면 확장이 꺼지고, 꺼진 확장은 신호를 받지 못합니다. 그래서 `apply` 가 아래 빌드를 미리 거절합니다. 이때 확장은 앞서 올린 빌드로 계속 돌고 있으니, 고쳐서 다시 빌드하면 됩니다.
+
+- 매니페스트가 가리키는 파일이 빠진 빌드
+- 콘텐츠 스크립트(JS·CSS)가 UTF-8 이 아니거나, U+FFFF 처럼 문자가 아닌 코드가 그대로 든 빌드
+- `content_scripts`·`web_accessible_resources`·`externally_connectable` 의 주소 패턴이 틀린 빌드
+- `version` 이 점으로 이은 숫자 1~4개가 아닌 빌드
+
+이 밖의 이유로 확장이 꺼졌다면 원인을 고쳐 다시 빌드한 뒤, `chrome://extensions` 에서 그 확장의 새로고침 버튼을 한 번 누르세요. 그 뒤로는 다시 신호로 새로고침할 수 있습니다.
+
 ## 확인한 것과 확인하지 못한 것
 
-Windows 의 크로미움에서 확인했습니다: 매니페스트가 바뀐 빌드, 빌드 도구가 없는 확장, 콘텐츠 스크립트가 없는 확장, 서비스 워커가 깨진 빌드, 확장이 둘일 때, CSP 와 COEP 가 엄격한 페이지. Windows 의 Chrome 에서는 같은 버전의 확장 하나를 다시 빌드해 새로고침하는 것까지 확인했습니다.
+Windows 의 크로미움과 Edge 에서 확인했습니다: 매니페스트가 바뀐 빌드, 빌드 도구가 없는 확장, 콘텐츠 스크립트가 없는 확장, 서비스 워커가 깨진 빌드, 확장이 여럿일 때, CSP 와 COEP 가 엄격한 페이지, 한 탭에서 신호를 10번 이어 보내기, 빌드와 새로고침을 12번 이어 하기. Windows 의 Chrome 에서는 같은 버전의 확장 하나를 다시 빌드해 새로고침하는 것까지 확인했습니다.
 
 확인하지 못했습니다:
 
-- macOS 와 Linux, Edge 같은 다른 크로미움 계열 브라우저
-- 짧은 시간에 신호를 되풀이하는 경우. 빌드 한 번에 신호 한 번만 보내세요.
-- 문법이 틀린 콘텐츠 스크립트나 크롬이 모르는 매니페스트 값처럼, 파일이 다 있어도 크롬이 거절하는 빌드. 확장이 내려가면 직접 다시 올려야 합니다.
+- macOS 와 Linux, Edge 밖의 다른 크로미움 계열 브라우저
+- 위 목록에 없는 이유로 크롬이 거절하는 빌드
 
 Firefox 와 Manifest V2 는 지원하지 않습니다.
 
@@ -139,10 +150,10 @@ It never touches your source. `apply` adds a few files to a finished extension f
 # bundled: stamp the git-ignored build output in place
 ext-dev-reload apply dist --name my-extension
 # no bundler: stamp a copy, then load dist-dev in Chrome
-npx github:west-duo/ext-dev-reload#v0.1.0 apply . --name my-extension --out dist-dev
+npx github:west-duo/ext-dev-reload#v0.1.1 apply . --name my-extension --out dist-dev
 ```
 
-npm 12 and later block git dependencies by default (`EALLOWGIT`). Add `allow-git=root` to the `.npmrc` next to your `package.json`; it allows only the ones listed there. Checked with `npm ci` on npm 12.2.3. The `npx github:…` form is blocked too; without a `package.json`, pass the option instead: `npx --allow-git=root github:…`. That option was checked against the npm 12 source only, not run.
+npm 12 and later block git dependencies by default (`EALLOWGIT`). Add `allow-git=root` to the `.npmrc` next to your `package.json`; it allows only the ones listed there. Checked with `npm ci` on npm 12.2.3. The `npx github:…` form is blocked too; without a `package.json`, pass the option instead: `npx --allow-git=root github:…` (also checked on npm 12.2.3).
 
 Load the folder once by hand with Developer mode on. Then, on a page matched by your content scripts:
 
@@ -152,9 +163,13 @@ document.dispatchEvent(new Event('dev-reload:my-extension'))
 document.documentElement.getAttribute('data-dev-reload-my-extension')
 ```
 
+Keep the tab that sent the event open, and do not reload it, until a new tab shows the new build; otherwise the event can be lost.
+
+Chrome turns an extension off when a reload finds a build it rejects, and a disabled extension cannot receive the event. `apply` therefore refuses missing files, content scripts that are not valid UTF-8 (or contain noncharacters such as U+FFFF), malformed match patterns and malformed versions. If the extension is turned off for any other reason, fix the build and press its reload button once on `chrome://extensions`.
+
 `ext-dev-reload check <folder | zip>` exits with 1 if files, code or manifest entries from a development build are left in a store package. Permissions are never changed. With Claude in Chrome, the call that sends the event may end with `Cannot access a chrome-extension:// URL of different extension`. If it was the first event from a freshly opened tab, it was delivered: open a new tab and check the build value. Send every event from a freshly opened tab.
 
-Tested on Chromium for Windows, and on Chrome for Windows with one extension rebuilt at the same version. CLI messages are in Korean. Maintained by one person in spare time, so not every request can be taken on.
+Tested on Chromium and Edge for Windows, and on Chrome for Windows with one extension rebuilt at the same version. CLI messages are in Korean. Maintained by one person in spare time, so not every request can be taken on.
 
 ## License
 

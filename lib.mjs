@@ -72,9 +72,52 @@ function isIgnored(dir) {
   }
 }
 
-const PATTERN = /^(<all_urls>|file:\/\/\/.*|(\*|https?):\/\/(\*|\[[0-9a-f:]+\]|(\*\.)?[^/*:\s]+)(:(\*|\d+))?\/.*)$/
+/**
+ * 크롬이 받는 주소 패턴인가. 거절하는 것이 확실할 때만 false 다 — 멀쩡한 확장을 막지 않는다.
+ * use: 'content' 콘텐츠 스크립트 · 'resource' web_accessible_resources(경로가 '/*' 여야 한다) · 'connect' externally_connectable
+ */
+function isPattern(pattern, use) {
+  if (pattern === '<all_urls>') return true
+  if (typeof pattern !== 'string') return false
+  if (/^file:\/\//i.test(pattern)) return use === 'resource' ? /^file:\/\/([^/]*\/)?\*$/i.test(pattern) : pattern.length > 'file://'.length
+  const parts = /^(\*|[a-z][a-z0-9+.-]*):\/\/(?:\*|\[[0-9a-f:.]+\]|(?:\*\.)?[^/*:@?#[\]]+)(?::(\*|\d+))?(\/.*)$/is.exec(pattern)
+  if (!parts) return false
+  const [, scheme, port = '*', path] = parts
+  // '*://' 는 포트를 정할 수 없다.
+  if (port !== '*' && (scheme === '*' || Number(port) > 65535)) return false
+  if (use === 'resource' && path !== '/*') return false
+  return use !== 'content' || /^(\*|https?|ftp)$/.test(scheme)
+}
+
+const isVersion = (v) => typeof v === 'string' && /^(0|[1-9]\d*)(\.\d+){0,3}$/.test(v) && v.split('.').every((n) => Number(n) < 2 ** 32)
+
+// 크롬은 콘텐츠 스크립트를 UTF-8 로만 받고, U+FFFF 처럼 문자가 아닌 코드도 거절한다(번들러가 정규식을 풀어 쓰다 넣기도 한다).
+function isChromeText(body) {
+  try {
+    return !/\p{Noncharacter_Code_Point}/u.test(new TextDecoder('utf-8', { fatal: true }).decode(body))
+  } catch {
+    return false
+  }
+}
+
+/** 파일이 다 있어도 크롬이 새로고침 때 거절하고 확장을 꺼 버리는 것들. read 는 매니페스트에 적힌 경로로 내용을 읽는다. */
+function rejected(manifest, read) {
+  const scripts = manifest.content_scripts ?? []
+  const patterns = [
+    ...scripts.flatMap((c) => [...(c.matches ?? []), ...(c.exclude_matches ?? [])]).map((p) => ['content_scripts', p, 'content']),
+    ...(manifest.web_accessible_resources ?? []).flatMap((w) => w.matches ?? []).map((p) => ['web_accessible_resources', p, 'resource']),
+    ...(manifest.externally_connectable?.matches ?? []).map((p) => ['externally_connectable', p, 'connect']),
+  ]
+  const texts = new Set(scripts.flatMap((c) => [...(c.js ?? []), ...(c.css ?? [])]).filter((p) => !p.includes('*')).map(toPath))
+  return [
+    ...(isVersion(manifest.version) ? [] : [`version 은 점으로 이은 숫자 1~4개다: ${JSON.stringify(manifest.version)}`]),
+    ...patterns.filter(([, p, use]) => !isPattern(p, use)).map(([key, p]) => `${key} 의 주소 패턴: ${JSON.stringify(p)}`),
+    ...[...texts].filter((p) => !isChromeText(read(p))).map((p) => `UTF-8 로 읽을 수 없는 글자가 든 콘텐츠 스크립트: ${p}`),
+  ]
+}
+
 // web_accessible_resources 의 matches 는 경로가 '/*' 여야 한다.
-const toOrigin = (pattern) => pattern.replace(/^([^:]+:\/\/[^/]*)\/.*$/, '$1/*')
+const toOrigin = (pattern) => pattern.replace(/^([^:]+:\/\/[^/]*)\/.*$/s, '$1/*')
 
 // 앞서 이 도구가 넣은 파일 가운데 이번에 없는 것만 지운다. 비게 된 폴더도 치워야 같은 이름의 파일이 들어올 수 있다.
 function removeOld(target, before, files) {
@@ -92,7 +135,7 @@ function removeOld(target, before, files) {
 export function apply(sourceDir, { name, out, matches = [], now = new Date() }) {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name ?? '')) throw new Error('--name 은 영문 소문자·숫자·하이픈으로 적는다 (예: my-extension)')
   if (out === '') throw new Error('--out 이 비어 있다')
-  const badMatch = matches.find((m) => !PATTERN.test(m))
+  const badMatch = matches.find((m) => !isPattern(m, 'content'))
   if (badMatch !== undefined) throw new Error(`--match 는 크롬 주소 패턴이다 (예: http://localhost/*): '${badMatch}'`)
 
   const source = realPath(sourceDir)
@@ -132,6 +175,9 @@ export function apply(sourceDir, { name, out, matches = [], now = new Date() }) 
   if (missing.length) throw new Error(`매니페스트가 가리키는 파일이 없다: ${missing.join(', ')}`)
 
   const contents = new Map(files.map((file) => [file, readFileSync(join(source, file))]))
+  const byPath = new Map([...contents].map(([file, body]) => [fold(file), body]))
+  const problems = rejected(manifest, (path) => byPath.get(fold(path)))
+  if (problems.length) throw new Error(`크롬이 거절할 빌드라 개발용으로 바꾸지 않았다 — 이대로 새로고침하면 확장이 꺼진다:\n  ${problems.join('\n  ')}`)
   const hash = createHash('sha256')
   for (const [file, body] of contents) hash.update(file).update('\0').update(body).update('\0')
   const build = `${now.toISOString()} ${hash.digest('hex').slice(0, 12)}`
