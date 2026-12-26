@@ -26,10 +26,10 @@ await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
 const base = `http://127.0.0.1:${server.address().port}`
 
 // 빌드 도구가 없는 작은 확장. 판마다 콘텐츠 스크립트 이름과 버전이 달라 매니페스트도 바뀐다.
-function fixture(id, version, { worker = '', content = true } = {}) {
+function fixture(id, version, { worker = '', content = true, manifest: extra } = {}) {
   const dir = join(work, `src-${id}-${version}`)
   mkdirSync(dir, { recursive: true })
-  const manifest = { manifest_version: 3, name: `시험 ${id}`, version, background: { service_worker: 'worker.js' } }
+  const manifest = { manifest_version: 3, name: `시험 ${id}`, version, background: { service_worker: 'worker.js' }, ...extra }
   if (content) manifest.content_scripts = [{ matches: ['http://127.0.0.1/*'], js: [`app-${version}.js`] }]
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
   writeFileSync(join(dir, 'worker.js'), worker)
@@ -37,11 +37,12 @@ function fixture(id, version, { worker = '', content = true } = {}) {
   return dir
 }
 
+const framed = { manifest: { content_security_policy: { extension_pages: "script-src 'self'; object-src 'self'; frame-ancestors 'none'" } } }
 const ids = ['plain', 'broken', 'one', 'two', 'csp', 'coep', ...(realUrl ? ['real'] : [])]
 const out = Object.fromEntries(ids.map((id) => [id, join(work, `dev-${id}`)]))
 const stamp = (id, version, options) => apply(fixture(id, version, options), { name: id, out: out[id] })
 const first = {}
-for (const id of ids) first[id] = id === 'real' ? apply(realA, { name: id, out: out[id] }) : stamp(id, '1.0', { content: id !== 'two' })
+for (const id of ids) first[id] = id === 'real' ? apply(realA, { name: id, out: out[id] }) : stamp(id, '1.0', { content: id !== 'two', ...(id === 'csp' && framed) })
 
 const folders = Object.values(out).join(',')
 const context = await chromium.launchPersistentContext(join(work, 'profile'), {
@@ -113,9 +114,9 @@ const scenarios = {
     await signal(b.event)
     assert.deepEqual(await read(both, ([, v]) => v === b.build), [first.one.build, b.build])
   },
-  async '보안 정책이 엄격한 페이지(CSP)에서 보낸 신호'() {
+  async '보안 정책이 엄격한 페이지에서 보낸 신호 · 틀에 넣지 못하게 한 확장'() {
     await becomes('csp', '1.0')
-    await signal(stamp('csp', '2.0').event, `${base}/csp`)
+    await signal(stamp('csp', '2.0', framed).event, `${base}/csp`)
     await becomes('csp', '2.0')
   },
   async '교차 출처 격리 페이지(COEP)에서 보낸 신호'() {

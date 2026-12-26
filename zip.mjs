@@ -17,9 +17,10 @@ export function readZip(buf) {
     const size = buf.readUInt32LE(at + 20)
     const nameLength = buf.readUInt16LE(at + 28)
     const local = buf.readUInt32LE(at + 42)
-    const name = buf.toString('utf8', at + 46, at + 46 + nameLength).replaceAll('\\', '/')
+    const name = buf.toString('utf8', at + 46, at + 46 + nameLength).replaceAll('\\', '/').replace(/^(\.\/)+/, '')
     at += 46 + nameLength + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32)
-    if (name.endsWith('/')) continue
+    if (!name || name.endsWith('/')) continue
+    if (files.has(name)) throw new Error(`같은 이름이 두 번 들어 있다: ${name}`)
     if (flags & 1) throw new Error(`암호가 걸린 파일: ${name}`)
     if (buf.readUInt32LE(local) !== 0x04034b50) throw new Error(`zip 항목이 깨졌다: ${name}`)
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28)

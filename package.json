@@ -1,10 +1,21 @@
 {
   "name": "@west-duo/ext-dev-reload",
   "version": "0.1.0",
-  "description": "크롬 확장(MV3) 개발용 새로고침 — 빌드가 끝난 폴더에 덧붙이고, 웹 페이지에서 이벤트 하나로 확장을 다시 읽게 한다",
+  "description": "Reload an unpacked Chrome extension (MV3) from a web page: 크롬 확장 개발용 새로고침, 빌드 도구 무관. Zero dependencies.",
   "license": "MIT",
+  "author": "seominugi",
   "type": "module",
-  "repository": "github:west-duo/ext-dev-reload",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/west-duo/ext-dev-reload.git"
+  },
+  "keywords": [
+    "chrome-extension",
+    "manifest-v3",
+    "reload",
+    "development",
+    "browser-automation"
+  ],
   "bin": {
     "ext-dev-reload": "cli.mjs"
   },

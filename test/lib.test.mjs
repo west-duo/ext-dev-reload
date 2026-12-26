@@ -1,20 +1,37 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { deflateRawSync } from 'node:zlib'
 import { apply, check } from '../lib.mjs'
 
 const work = mkdtempSync(join(tmpdir(), 'ext-dev-reload-test-'))
 let n = 0
-function extension(extra = {}, files = {}) {
+const put = (dir, files) => {
+  for (const [name, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true })
+    writeFileSync(join(dir, name), body)
+  }
+}
+const manifestText = (extra) =>
+  JSON.stringify({ manifest_version: 3, name: '시험', version: '1.0', content_scripts: [{ matches: ['https://a.example/x/*'], js: ['app.js'] }], ...extra })
+const scripts = (...js) => manifestText({ content_scripts: [{ matches: ['https://a.example/*'], js }] })
+/** git 저장소 밖의 소스 폴더 */
+function source(extra, files) {
   const dir = join(work, `ext-${n++}`)
-  mkdirSync(dir)
-  const manifest = { manifest_version: 3, name: '시험', version: '1.0', content_scripts: [{ matches: ['https://a.example/x/*'], js: ['app.js'] }], ...extra }
-  for (const [name, body] of Object.entries({ 'manifest.json': JSON.stringify(manifest), 'app.js': '1', ...files })) writeFileSync(join(dir, name), body)
+  put(dir, { 'manifest.json': manifestText(extra), 'app.js': '1', ...files })
   return dir
+}
+/** 저장소가 무시하는 빌드 결과 폴더 */
+function dist(extra, files) {
+  const repo = join(work, `repo-${n++}`)
+  mkdirSync(repo)
+  execFileSync('git', ['-C', repo, 'init', '-q'])
+  put(repo, { '.gitignore': 'dist/\n' })
+  put(join(repo, 'dist'), { 'manifest.json': manifestText(extra), 'app.js': '1', ...files })
+  return join(repo, 'dist')
 }
 const manifestOf = (dir) => JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
 
@@ -22,7 +39,7 @@ function zip(entries) {
   const locals = []
   const central = []
   let at = 0
-  for (const [name, body] of Object.entries(entries)) {
+  for (const [name, body] of entries) {
     const data = deflateRawSync(body)
     const file = Buffer.from(name)
     const local = Buffer.alloc(30)
@@ -40,7 +57,7 @@ function zip(entries) {
   }
   const end = Buffer.alloc(22)
   end.writeUInt32LE(0x06054b50, 0)
-  end.writeUInt16LE(Object.keys(entries).length, 10)
+  end.writeUInt16LE(entries.length, 10)
   end.writeUInt32LE(at, 16)
   const path = join(work, `zip-${n++}.zip`)
   writeFileSync(path, Buffer.concat([...locals, ...central, end]))
@@ -48,29 +65,33 @@ function zip(entries) {
 }
 
 test('check: 스토어용은 통과하고, 개발용은 흔적이 하나만 남아도 걸린다', () => {
-  const dir = extension({ version_name: '1.0 beta' })
+  const dir = dist({ version_name: '1.0 beta' })
   assert.deepEqual(check(dir), [])
   apply(dir, { name: 'sample' })
   assert.ok(check(dir).length >= 5)
   rmSync(join(dir, 'ext-dev-reload'), { recursive: true })
   assert.equal(check(dir).length, 2, '파일을 지워도 매니페스트에 남은 것이 걸린다')
-  assert.equal(check(extension({ version_name: '1.0-dev' })).length, 1)
-  assert.equal(check(extension({}, { 'moved.js': '// ext-dev-reload:injected' })).length, 1)
+  assert.equal(check(source({ version_name: '1.0-dev' })).length, 1)
+  assert.equal(check(source({}, { 'moved.js': '// ext-dev-reload:injected' })).length, 1)
+  assert.equal(check(source({}, { 'manifest.json': manifestText({ x: 'ext-dev-reload/content.js' }).replace('reload/', 'reload\\/') })).length, 1)
+  assert.deepEqual(check(source({}, { 'manifest.json': `// 주석 "따옴표\n${manifestText({ homepage_url: 'https://a.example//x' })}` })), [])
 })
 
-test('check: zip 안의 압축된 파일과 역슬래시 경로도 본다', () => {
-  const manifest = JSON.stringify({ manifest_version: 3, name: 'z', version: '1.0' })
-  assert.deepEqual(check(zip({ 'manifest.json': manifest, 'a.js': '1' })), [])
-  assert.equal(check(zip({ 'manifest.json': manifest, 'a.js': '// ext-dev-reload:injected' })).length, 1)
-  assert.equal(check(zip({ 'manifest.json': manifest, 'ext-dev-reload\\page.html': '' })).length, 1)
-  assert.throws(() => check(zip({ 'dist/manifest.json': manifest })), /맨 위에 manifest.json/)
+test('check: zip 안의 압축된 파일을 보고, 못 읽은 것을 통과시키지 않는다', () => {
+  const manifest = ['manifest.json', manifestText()]
+  assert.deepEqual(check(zip([manifest, ['a.js', '1']])), [])
+  assert.deepEqual(check(zip([['./', ''], ['./manifest.json', manifestText()]])), [])
+  assert.equal(check(zip([manifest, ['a.js', '// ext-dev-reload:injected']])).length, 1)
+  assert.equal(check(zip([manifest, ['ext-dev-reload\\page.html', '']])).length, 1)
+  assert.throws(() => check(zip([['dist/manifest.json', manifestText()]])), /맨 위에 manifest.json/)
+  assert.throws(() => check(zip([manifest, ['a.js', '// ext-dev-reload:injected'], ['a.js', '1']])), /두 번/)
   const notZip = join(work, 'x.zip')
   writeFileSync(notZip, 'x'.repeat(100))
   assert.throws(() => check(notZip), /zip 파일이 아니다/)
 })
 
 test('apply: 권한은 그대로 두고 신호를 받을 자리만 더한다', () => {
-  const dir = extension({ permissions: ['storage'], host_permissions: ['https://b.example/*'] })
+  const dir = dist({ permissions: ['storage'], host_permissions: ['https://b.example/*'] })
   const before = manifestOf(dir)
   const r = apply(dir, { name: 'sample' })
   const after = manifestOf(dir)
@@ -80,23 +101,68 @@ test('apply: 권한은 그대로 두고 신호를 받을 자리만 더한다', (
   assert.match(after.version_name, /^1\.0-dev /)
 })
 
-test('apply: 소스 폴더·남의 폴더·올리면 꺼질 확장은 건드리지 않는다', () => {
-  const source = extension()
-  execFileSync('git', ['-C', source, 'init', '-q'])
-  assert.throws(() => apply(source, { name: 'sample' }), /소스 폴더/)
-  const other = extension()
-  assert.throws(() => apply(source, { name: 'sample', out: other }), /덮어쓰지 않는다/)
+test('apply: 그 자리에서 바꾸는 것은 git 이 무시하는 빌드 결과뿐이다', () => {
+  assert.throws(() => apply(source(), { name: 'sample' }), /빌드 결과 폴더만/)
+  const repo = dirname(dist())
+  put(join(repo, 'extension'), { 'manifest.json': manifestText(), 'app.js': '1' })
+  assert.throws(() => apply(join(repo, 'extension'), { name: 'sample' }), /빌드 결과 폴더만/)
+  if (process.platform === 'win32') assert.throws(() => apply(join(repo, 'EXTENSION'), { name: 'sample' }), /빌드 결과 폴더만/)
+  assert.throws(() => apply(source(), { name: 'sample', out: '' }), /비어 있다/)
+})
 
-  const out = join(work, 'dev')
-  apply(source, { name: 'sample', out })
-  assert.throws(() => apply(extension(), { name: 'another', out }), /다른 확장/)
-  assert.throws(() => apply(out, { name: 'sample' }), /이미 개발용/)
-  assert.throws(() => apply(extension({ background: { service_worker: 'none.js' } }), { name: 'sample', out }), /파일이 없다: none.js/)
+test('apply: 올리면 크롬이 거절할 것은 덧붙이기 전에 막는다', () => {
+  const out = join(work, 'never')
+  for (const extra of [{ background: { service_worker: 'none.js' } }, { default_locale: 'ko' }, { declarative_net_request: { rule_resources: [{ path: 'none.json' }] } }])
+    assert.throws(() => apply(source(extra), { name: 'sample', out }), /파일이 없다/)
+  for (const bad of ['', 'http://localhost:5173', 'localhost/*']) assert.throws(() => apply(source(), { name: 'sample', out, matches: [bad] }), /주소 패턴/)
+  assert.equal(existsSync(out), false)
+  for (const good of ['<all_urls>', '*://*/*', 'https://*.a.example/x*', 'http://localhost:5173/*', 'file:///*']) apply(source(), { name: 'sample', out: join(work, `match-${n++}`), matches: [good] })
+})
 
-  rmSync(join(source, 'app.js'))
-  writeFileSync(join(source, 'new.js'), '2')
-  writeFileSync(join(source, 'manifest.json'), JSON.stringify({ ...manifestOf(source), content_scripts: [] }))
-  apply(source, { name: 'sample', out: join(source, 'dev-inside') })
-  apply(source, { name: 'sample', out })
-  assert.deepEqual([existsSync(join(out, 'app.js')), existsSync(join(out, 'new.js')), existsSync(join(out, '.git'))], [false, true, false])
+test('apply --out: 남의 폴더와 도구가 넣지 않은 파일은 건드리지 않는다', () => {
+  const from = source()
+  assert.throws(() => apply(from, { name: 'sample', out: source() }), /덮어쓰지 않는다/)
+  assert.throws(() => apply(from, { name: 'sample', out: work }), /상위 폴더/)
+  const out = join(work, `dev-${n++}`)
+  apply(from, { name: 'sample', out })
+  assert.throws(() => apply(source(), { name: 'another', out }), /다른 확장/)
+  assert.throws(() => apply(out, { name: 'sample', out: join(work, 'x') }), /이미 개발용/)
+  put(out, { 'memo.txt': '내 메모', '.git/HEAD': 'x' })
+  apply(source({}, { 'new.js': '2' }), { name: 'sample', out })
+  assert.deepEqual(['memo.txt', '.git/HEAD', 'new.js'].map((f) => existsSync(join(out, f))), [true, true, true])
+
+  const outside = join(work, `outside-${n++}`)
+  put(outside, { 'a.js': '소중한 파일' })
+  symlinkSync(outside, join(out, 'lib'), 'junction')
+  assert.throws(() => apply(source({}, { 'lib/a.js': '새 내용' }), { name: 'sample', out }), /링크/)
+  assert.equal(readFileSync(join(outside, 'a.js'), 'utf8'), '소중한 파일')
+})
+
+test('apply --out: 다시 실행하면 소스와 같아진다 — 이름 대소문자·파일과 폴더의 뒤바뀜·읽기 전용', () => {
+  const from = source({}, { 'manifest.json': scripts('App.js', 'Lib/a.js'), 'App.js': '1', 'Lib/a.js': '1', 'swap/a.js': '1', back: '1', 'old.js': '1' })
+  rmSync(join(from, 'app.js'), { force: true })
+  put(from, { 'App.js': '1' })
+  chmodSync(join(from, 'Lib/a.js'), 0o444)
+  const out = join(work, `dev-${n++}`)
+  const run = () => apply(from, { name: 'sample', out })
+  run()
+  run()
+  renameSync(join(from, 'App.js'), join(from, 'tmp.js'))
+  renameSync(join(from, 'tmp.js'), join(from, 'app.js'))
+  renameSync(join(from, 'Lib'), join(from, 'tmp'))
+  renameSync(join(from, 'tmp'), join(from, 'lib'))
+  for (const f of ['swap', 'back', 'old.js']) rmSync(join(from, f), { recursive: true })
+  put(from, { 'manifest.json': scripts('app.js', 'lib/a.js'), swap: '2', 'back/a.js': '2' })
+  for (let i = 0; i < 2; i++) {
+    run()
+    assert.deepEqual(['app.js', 'lib/a.js', 'swap', 'back/a.js', 'old.js'].map((f) => existsSync(join(out, f))), [true, true, true, true, false])
+  }
+})
+
+test('apply --out: 소스 안에 둔 사본은 다시 담지 않고, 매니페스트가 쓰는 node_modules 는 담는다', () => {
+  const from = source({}, { 'manifest.json': scripts('node_modules/p/b.js'), 'node_modules/p/b.js': '1', '.git/HEAD': 'x' })
+  const out = join(from, 'dist-dev')
+  apply(from, { name: 'sample', out })
+  apply(from, { name: 'sample', out: process.platform === 'win32' ? out.toUpperCase() : out })
+  assert.deepEqual(['node_modules/p/b.js', 'dist-dev', '.git'].map((f) => existsSync(join(out, f))), [true, false, false])
 })
