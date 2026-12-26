@@ -1,0 +1,25 @@
+{
+  "name": "@west-duo/ext-dev-reload",
+  "version": "0.1.0",
+  "description": "크롬 확장(MV3) 개발용 새로고침 — 빌드가 끝난 폴더에 덧붙이고, 웹 페이지에서 이벤트 하나로 확장을 다시 읽게 한다",
+  "license": "MIT",
+  "type": "module",
+  "repository": "github:west-duo/ext-dev-reload",
+  "bin": {
+    "ext-dev-reload": "cli.mjs"
+  },
+  "exports": "./lib.mjs",
+  "files": [
+    "cli.mjs",
+    "lib.mjs",
+    "zip.mjs",
+    "inject"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:chromium": "node test/chromium.mjs"
+  }
+}
