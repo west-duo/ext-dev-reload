@@ -46,9 +46,9 @@ npx github:west-duo/ext-dev-reload#v0.1.0 apply . --name my-extension --out dist
 
 ### `--out` 이 하는 일
 
-- 다시 실행하면 사본이 소스를 따라갑니다. 지우는 것은 앞서 이 도구가 넣은 파일뿐입니다.
+- 다시 실행하면 사본이 소스를 따라갑니다. 지우거나 덮는 것은 앞서 이 도구가 넣은 파일뿐이고, 사본에 따로 둔 파일과 이름이 겹치면 멈춥니다.
 - 이 도구가 만들지 않은 폴더와 다른 `--name` 으로 만든 폴더는 덮어쓰지 않습니다.
-- 맨 위의 점 폴더(`.git` 등)와 `node_modules` 는 담지 않습니다. 매니페스트가 `node_modules` 안의 파일을 직접 가리킬 때만 담습니다.
+- 맨 위의 점 폴더(`.git` 등)와 `node_modules` 는 담지 않습니다. 매니페스트가 그 안의 파일을 직접 가리킬 때만 담습니다. 폴더 링크는 담지 않으므로, 링크로 이어진 패키지의 파일을 직접 가리키면 거절합니다.
 - 사본 안에 `.gitignore` 가 함께 생겨 git 에 잡히지 않습니다.
 - 이미 크롬에 올린 개발용 폴더를 다른 곳의 빌드로 바꿀 때도 씁니다: `ext-dev-reload apply dist --name my-extension --out <올라와 있는 폴더>`
 
@@ -86,7 +86,7 @@ ext-dev-reload check dist
 ext-dev-reload check my-extension-1.2.3.zip
 ```
 
-폴더나 zip 에 덧붙인 파일·코드·매니페스트 항목·`-dev` 표시가 있으면 종료 코드 1 로 끝납니다. 스토어용 빌드 뒤와, 올리기 직전의 zip 에 걸어 두세요.
+폴더나 zip 에 덧붙인 파일·코드·매니페스트 항목·`-dev` 표시가 있으면 종료 코드 1 로 끝납니다. 스토어용 빌드 뒤와, 올리기 직전의 zip 에 걸어 두세요. zip 안에 든 다른 zip 까지는 보지 않습니다.
 
 ## 더해지는 것
 
@@ -141,7 +141,7 @@ document.dispatchEvent(new Event('dev-reload:my-extension'))
 document.documentElement.getAttribute('data-dev-reload-my-extension')
 ```
 
-`ext-dev-reload check <folder | zip>` exits with 1 if anything from a development build is left in a store package. Permissions are never changed. Tested on Chromium for Windows only. CLI messages are in Korean. Maintained by one person in spare time, so not every request can be taken on.
+`ext-dev-reload check <folder | zip>` exits with 1 if files, code or manifest entries from a development build are left in a store package. Permissions are never changed. Tested on Chromium for Windows only. CLI messages are in Korean. Maintained by one person in spare time, so not every request can be taken on.
 
 ## License
 

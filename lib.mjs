@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { readZip } from './zip.mjs'
 
 const DIR = 'ext-dev-reload' // 확장 폴더 안에 덧붙는 자리
@@ -27,7 +27,7 @@ function listFiles(root, skip = () => false) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name)
       const path = relative(root, full).replaceAll(sep, '/')
-      if (skip(path)) continue
+      if (skip(path, entry.isSymbolicLink())) continue
       if (entry.isSymbolicLink()) throw new Error(`링크가 든 폴더는 다루지 않는다: ${full}`)
       if (entry.isDirectory()) walk(full)
       else out.push(path)
@@ -37,7 +37,9 @@ function listFiles(root, skip = () => false) {
   return out.sort()
 }
 
-/** 매니페스트가 가리키는 파일들 */
+const toPath = (p) => posix.normalize(p.replace(/[?#].*$/, '')).replace(/^\//, '')
+
+/** 매니페스트가 가리키는 파일들. 여러 파일을 뜻하는 와일드카드는 뺀다. */
 function referenced(m) {
   const values = (v) => (typeof v === 'string' ? [v] : Object.values(v ?? {}))
   return [
@@ -56,8 +58,8 @@ function referenced(m) {
     ...(m.declarative_net_request?.rule_resources ?? []).map((r) => r.path),
     ...(m.content_scripts ?? []).flatMap((c) => [...(c.js ?? []), ...(c.css ?? [])]),
   ]
-    .filter(Boolean)
-    .map((p) => p.replace(/[?#].*$/, '').replace(/^\.?\//, ''))
+    .filter((p) => p && !p.includes('*'))
+    .map(toPath)
 }
 
 // 빌드 결과인지는 git 이 무시하는 폴더인지로 가른다. git 을 못 부르거나 저장소 밖이면 모르는 것이므로 거절한다.
@@ -70,7 +72,7 @@ function isIgnored(dir) {
   }
 }
 
-const PATTERN = /^(<all_urls>|file:\/\/\/.*|(\*|https?):\/\/(\*|(\*\.)?[^/*]+)\/.*)$/
+const PATTERN = /^(<all_urls>|file:\/\/\/.*|(\*|https?):\/\/(\*|\[[0-9a-f:]+\]|(\*\.)?[^/*:\s]+)(:(\*|\d+))?\/.*)$/
 // web_accessible_resources 의 matches 는 경로가 '/*' 여야 한다.
 const toOrigin = (pattern) => pattern.replace(/^([^:]+:\/\/[^/]*)\/.*$/, '$1/*')
 
@@ -110,16 +112,17 @@ export function apply(sourceDir, { name, out, matches = [], now = new Date() }) 
       if (!existsSync(marker)) throw new Error(`이 도구가 만든 폴더가 아니라 덮어쓰지 않는다: ${target}`)
       const last = JSON.parse(readText(marker))
       if (last.name !== name) throw new Error(`다른 확장(${last.name})의 개발용 폴더다: ${target}`)
-      before = last.files
-      listFiles(target) // 링크가 있으면 쓰거나 지우기 전에 멈춘다
+      before = last.files ?? []
     }
   }
 
   // 맨 위의 점 폴더·node_modules 는 저장소 살림이라 사본에서 뺀다. 매니페스트가 직접 가리키면 넣는다.
   const wanted = referenced(manifest)
+  const pointed = [...wanted, ...(manifest.web_accessible_resources ?? []).flatMap((w) => w.resources ?? []).map(toPath)]
+  const isPointed = (path) => pointed.some((p) => p.startsWith(`${path}/`))
   const outInside = relative(source, target).replaceAll(sep, '/')
-  const housekeeping = (path) => /^(\.[^/]*|node_modules)$/.test(path) && !wanted.some((p) => p.startsWith(`${path}/`))
-  const files = listFiles(source, out === undefined ? undefined : (path) => path === outInside || housekeeping(path))
+  const skip = (path, isLink) => path === outInside || ((/^(\.[^/]*|node_modules)$/.test(path) || (isLink && path.startsWith('node_modules/'))) && !isPointed(path))
+  const files = listFiles(source, out === undefined ? undefined : skip)
 
   // 가리키는 파일이 하나라도 없으면 크롬은 새로고침 때 확장을 내려 버린다.
   // 그러면 신호를 받을 확장이 사라져 사람이 다시 올려야 하므로, 덧붙이기 전에 막는다.
@@ -133,8 +136,18 @@ export function apply(sourceDir, { name, out, matches = [], now = new Date() }) 
   for (const [file, body] of contents) hash.update(file).update('\0').update(body).update('\0')
   const build = `${now.toISOString()} ${hash.digest('hex').slice(0, 12)}`
 
+  const config = { attribute: ATTRIBUTE + name, event: `dev-reload:${name}`, build }
+  const writeRecord = (list) => writeFileSync(join(target, DIR, 'build.json'), JSON.stringify({ mark: MARK, name, ...config, files: list }, null, 2) + '\n')
+
   if (out !== undefined) {
-    mkdirSync(target, { recursive: true })
+    if (existsSync(target)) {
+      // 링크가 있거나 도구가 넣지 않은 파일과 이름이 겹치면 쓰거나 지우기 전에 멈춘다.
+      const ours = new Set(['.gitignore', 'manifest.json', ...before].map(fold))
+      const clash = listFiles(target).filter((f) => !f.startsWith(`${DIR}/`) && !ours.has(fold(f)) && has.has(fold(f)))
+      if (clash.length) throw new Error(`도구가 넣지 않은 파일과 이름이 겹친다: ${clash.join(', ')}`)
+    }
+    mkdirSync(join(target, DIR), { recursive: true })
+    writeRecord([...new Set([...before, ...files])]) // 도중에 끊겨도 다음 실행이 넣다 만 파일까지 치울 수 있게 먼저 적는다
     removeOld(target, before, files)
     for (const [file, body] of contents) {
       if (file === 'manifest.json') continue
@@ -144,12 +157,11 @@ export function apply(sourceDir, { name, out, matches = [], now = new Date() }) 
     writeFileSync(join(target, '.gitignore'), '*\n')
   }
 
-  const config = { attribute: ATTRIBUTE + name, event: `dev-reload:${name}`, build }
   mkdirSync(join(target, DIR), { recursive: true })
   const content = readText(new URL('content.js', INJECT)).replace('__CONFIG__', () => JSON.stringify(config))
   writeFileSync(join(target, DIR, 'content.js'), content)
   for (const file of ['page.html', 'page.js']) writeFileSync(join(target, DIR, file), readFileSync(new URL(file, INJECT)))
-  writeFileSync(join(target, DIR, 'build.json'), JSON.stringify({ mark: MARK, name, ...config, files }, null, 2) + '\n')
+  writeRecord(files)
 
   const own = (manifest.content_scripts ?? []).flatMap((c) => c.matches ?? [])
   const where = [...new Set(matches.length ? matches : own.length ? own : ['http://localhost/*', 'http://127.0.0.1/*'])]
@@ -166,7 +178,7 @@ export function apply(sourceDir, { name, out, matches = [], now = new Date() }) 
   const csp = manifest.content_security_policy?.extension_pages
   if (/frame-ancestors/i.test(csp ?? '')) {
     const rest = csp.split(';').filter((d) => !/^\s*frame-ancestors\b/i.test(d)).join(';')
-    dev.content_security_policy = { ...manifest.content_security_policy, extension_pages: rest }
+    dev.content_security_policy = { ...manifest.content_security_policy, extension_pages: rest.trim() || undefined }
   }
   writeFileSync(join(target, 'manifest.json'), JSON.stringify(dev, null, 2) + '\n')
   return { target, matches: where, ...config }

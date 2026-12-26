@@ -114,9 +114,10 @@ test('apply: 올리면 크롬이 거절할 것은 덧붙이기 전에 막는다'
   const out = join(work, 'never')
   for (const extra of [{ background: { service_worker: 'none.js' } }, { default_locale: 'ko' }, { declarative_net_request: { rule_resources: [{ path: 'none.json' }] } }])
     assert.throws(() => apply(source(extra), { name: 'sample', out }), /파일이 없다/)
-  for (const bad of ['', 'http://localhost:5173', 'localhost/*']) assert.throws(() => apply(source(), { name: 'sample', out, matches: [bad] }), /주소 패턴/)
+  for (const bad of ['', 'http://localhost:5173', 'localhost/*', 'http://a b/*']) assert.throws(() => apply(source(), { name: 'sample', out, matches: [bad] }), /주소 패턴/)
   assert.equal(existsSync(out), false)
-  for (const good of ['<all_urls>', '*://*/*', 'https://*.a.example/x*', 'http://localhost:5173/*', 'file:///*']) apply(source(), { name: 'sample', out: join(work, `match-${n++}`), matches: [good] })
+  apply(source({ sandbox: { pages: ['sb/*.html'] }, options_page: 'js//./a.html?x' }, { 'js/a.html': '' }), { name: 'sample', out: join(work, `path-${n++}`) })
+  for (const good of ['<all_urls>', '*://*/*', 'https://*.a.example/x*', 'http://localhost:5173/*', 'http://localhost:*/*', '*://*:8080/*', 'http://[::1]/*', 'file:///*']) apply(source(), { name: 'sample', out: join(work, `match-${n++}`), matches: [good] })
 })
 
 test('apply --out: 남의 폴더와 도구가 넣지 않은 파일은 건드리지 않는다', () => {
@@ -130,6 +131,10 @@ test('apply --out: 남의 폴더와 도구가 넣지 않은 파일은 건드리�
   put(out, { 'memo.txt': '내 메모', '.git/HEAD': 'x' })
   apply(source({}, { 'new.js': '2' }), { name: 'sample', out })
   assert.deepEqual(['memo.txt', '.git/HEAD', 'new.js'].map((f) => existsSync(join(out, f))), [true, true, true])
+
+  put(from, { 'memo.txt': '소스의 파일' })
+  assert.throws(() => apply(from, { name: 'sample', out }), /이름이 겹친다: memo.txt/)
+  assert.equal(readFileSync(join(out, 'memo.txt'), 'utf8'), '내 메모')
 
   const outside = join(work, `outside-${n++}`)
   put(outside, { 'a.js': '소중한 파일' })
@@ -159,10 +164,28 @@ test('apply --out: 다시 실행하면 소스와 같아진다 — 이름 대소�
   }
 })
 
+test('apply --out: 도중에 끊긴 실행이 넣은 파일도 다음 실행이 치운다', () => {
+  const from = source({}, { 'new.js': '1', 'z.js': '1' })
+  const out = join(work, `dev-${n++}`)
+  apply(source(), { name: 'sample', out })
+  // z.js 자리에 빈 폴더를 두어 쓰기 도중에 실패하게 한다
+  mkdirSync(join(out, 'z.js'))
+  assert.throws(() => apply(from, { name: 'sample', out }), /EISDIR|EPERM/)
+  assert.equal(existsSync(join(out, 'new.js')), true)
+  rmSync(join(out, 'z.js'), { recursive: true })
+  for (const f of ['new.js', 'z.js']) rmSync(join(from, f))
+  apply(from, { name: 'sample', out })
+  assert.equal(existsSync(join(out, 'new.js')), false)
+})
+
 test('apply --out: 소스 안에 둔 사본은 다시 담지 않고, 매니페스트가 쓰는 node_modules 는 담는다', () => {
   const from = source({}, { 'manifest.json': scripts('node_modules/p/b.js'), 'node_modules/p/b.js': '1', '.git/HEAD': 'x' })
+  symlinkSync(work, join(from, 'node_modules/linked'), 'junction')
   const out = join(from, 'dist-dev')
   apply(from, { name: 'sample', out })
   apply(from, { name: 'sample', out: process.platform === 'win32' ? out.toUpperCase() : out })
   assert.deepEqual(['node_modules/p/b.js', 'dist-dev', '.git'].map((f) => existsSync(join(out, f))), [true, false, false])
+  const page = source({ web_accessible_resources: [{ matches: ['<all_urls>'], resources: ['node_modules/p/*'] }] }, { 'node_modules/p/x.js': '1' })
+  apply(page, { name: 'sample', out: join(page, 'dist-dev') })
+  assert.equal(existsSync(join(page, 'dist-dev/node_modules/p/x.js')), true)
 })
