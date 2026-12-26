@@ -15,13 +15,13 @@
 
 npm 에는 올리지 않았습니다. GitHub 태그로 받습니다.
 
-**npm 12 이상**은 GitHub 주소로 받는 패키지를 기본으로 막아 `npm install` 전체가 `EALLOWGIT` 으로 실패합니다. 확장 저장소의 `.npmrc` 에 아래 한 줄을 넣으세요. `package.json` 에 직접 적은 것만 허용하고, 다른 패키지가 끌어오는 깃 주소는 계속 막습니다.
+**npm 12 이상**은 GitHub 주소로 받는 패키지를 기본으로 막아 `npm install` 전체가 `EALLOWGIT` 으로 실패합니다. `package.json` 과 같은 폴더의 `.npmrc` 에 아래 한 줄을 넣으세요. `package.json` 에 직접 적은 것만 허용하고, 다른 패키지가 끌어오는 깃 주소는 계속 막습니다.
 
 ```ini
 allow-git=root
 ```
 
-npm 12.2.3 의 `npm ci` 로 확인했습니다. 아래 `npx github:…` 명령도 같은 규칙에 걸리지만, npm 12 에서 직접 실행해 보지는 않았습니다.
+npm 12.2.3 의 `npm ci` 로 확인했습니다. 아래 `npx github:…` 명령도 똑같이 막힙니다. `package.json` 이 없는 확장이라면 `npx --allow-git=root github:…` 처럼 옵션으로 주면 됩니다. 이 옵션은 npm 12 의 소스로만 확인했고, 직접 실행해 보지는 않았습니다.
 
 ### 빌드 도구가 있는 확장
 
@@ -141,7 +141,7 @@ ext-dev-reload apply dist --name my-extension
 npx github:west-duo/ext-dev-reload#v0.1.0 apply . --name my-extension --out dist-dev
 ```
 
-npm 12 and later block git dependencies by default (`EALLOWGIT`). Add `allow-git=root` to your project's `.npmrc`; it allows only the ones listed in your own `package.json`. Checked with `npm ci` on npm 12.2.3; the `npx github:…` form has not been run on npm 12.
+npm 12 and later block git dependencies by default (`EALLOWGIT`). Add `allow-git=root` to the `.npmrc` next to your `package.json`; it allows only the ones listed there. Checked with `npm ci` on npm 12.2.3. The `npx github:…` form is blocked too; without a `package.json`, pass the option instead: `npx --allow-git=root github:…`. That option was checked against the npm 12 source only, not run.
 
 Load the folder once by hand with Developer mode on. Then, on a page matched by your content scripts:
 
