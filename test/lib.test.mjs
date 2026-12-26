@@ -117,7 +117,7 @@ test('apply: 올리면 크롬이 거절할 것은 덧붙이기 전에 막는다'
   for (const bad of ['', 'http://localhost:5173', 'localhost/*', '*://*:8080/*']) assert.throws(() => apply(source(), { name: 'sample', out, matches: [bad] }), /주소 패턴/)
   assert.equal(existsSync(out), false)
   apply(source({ sandbox: { pages: ['sb/*.html'] }, options_page: 'js//./a.html?x' }, { 'js/a.html': '' }), { name: 'sample', out: join(work, `path-${n++}`) })
-  for (const good of ['<all_urls>', '*://*/*', 'https://*.a.example/x*', 'http://localhost:5173/*', 'http://localhost:*/*', '*://*:*/*', 'http://[::1]/*', 'file:///*']) apply(source(), { name: 'sample', out: join(work, `match-${n++}`), matches: [good] })
+  for (const good of ['<all_urls>', '*://*/*', 'https://*.a.example/x*', 'http://localhost:5173/*', 'http://localhost:*/*', '*://*:*/*', 'http://[::1]/*', 'file:///*', 'file://foo']) apply(source(), { name: 'sample', out: join(work, `match-${n++}`), matches: [good] })
 })
 
 // 받음·거절은 Windows 의 크로미움과 Edge 에 실제로 올려 보고 정한 것이다.
@@ -129,11 +129,19 @@ test('apply: 파일이 다 있어도 크롬이 거절하는 글자·주소 패�
   for (const body of [Buffer.from([0x2f, 0x2f, 0xb0, 0xa1]), '//\uffff', Buffer.from('\ufeff1', 'utf16le')]) assert.throws(() => run({}, { 'app.js': body }), /UTF-8 로 읽을 수 없는/)
   run({}, { 'app.js': '\ufeff// 한글 😀 \ufffd', 'unused.js': Buffer.from([0xb0, 0xa1]) })
 
-  for (const p of ['a.example/*', 'https://a.example', 'https://a.*/*', '*://a.example:80/*', 'http://a.example:65536/*', 'ws://a.example/*']) assert.throws(() => run(at(p)), /content_scripts 의 주소 패턴/)
-  for (const p of ['ftp://a.example/*', 'http://한글.example/*', '*://a.example:*/*', 'http://[::1]:80/*', 'file:///C:/x/*', 'https://a.example/x?y=*']) run(at(p))
-  assert.throws(() => run(open('https://a.example/x/*')), /web_accessible_resources 의 주소 패턴/)
-  for (const p of ['ws://a.example/*', 'chrome://*/*', 'file:///*']) run(open(p))
-  assert.throws(() => run({ externally_connectable: { matches: ['https://a.example'] } }), /externally_connectable 의 주소 패턴/)
+  const connect = (p) => ({ externally_connectable: { matches: [p] } })
+  const each = (make, bad, good) => {
+    for (const p of bad) assert.throws(() => run(make(p)), /의 주소 패턴: /, p)
+    for (const p of good) run(make(p))
+  }
+  each(
+    at,
+    ['a.example/*', 'https://a.example', 'https://a.*/*', '*://a.example:80/*', 'http://a.example:65536/*', 'http://192.168.0.256/*', 'http://a|b/*', 'ws://a.example/*', 'FILE:///*'],
+    ['ftp://a.example/*', 'http://한글.example/*', '*://a.example:*/*', 'http://[::1]:80/*', 'file:///C:/x/*', 'https://a.example/x?y=*', 'http://192.168.0.1/*', 'http://a_b.example/*'],
+  )
+  each(open, ['https://a.example/x/*', 'htps://a.example/*', 'moz-extension://*/*', 'data:*'], ['ws://a.example/*', 'chrome://*/*', 'chrome-extension://*/*', 'file:///*'])
+  each(connect, ['https://a.example', 'htps://a.example/*', 'http:*'], ['https://*.a.example/*', 'about:blank', 'data:*'])
+  assert.throws(() => run({ version: 'x', externally_connectable: { matches: 'https://a.example/*' } }), /version 은.*\n.*externally_connectable.matches 가 배열이 아니다/)
   run({ host_permissions: ['잘못된 주소'] }) // 크롬은 경고만 하고 올린다
 
   for (const version of ['2.0-beta', '1.2.3.4.5', '01.2', '1.0.', '4294967296', 1, undefined]) assert.throws(() => run({ version }), /version 은/)

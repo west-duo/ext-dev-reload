@@ -72,17 +72,29 @@ function isIgnored(dir) {
   }
 }
 
+// 'scheme://호스트/경로' 꼴로 적는 스킴. 아래 규칙은 모두 Windows 의 크로미움과 Edge 에 실제로 올려 보고 맞췄다.
+const SITE = /^(\*|https?|ftp|wss?|file|filesystem|chrome(-(extension|untrusted|search|error|native))?|devtools|isolated-app)$/i
+// 크로미움과 Edge 의 판정이 서로 다른 스킴. 한쪽은 받으므로 막지 않는다.
+const EITHER = /^(edge|chrome-distiller):/i
+
 /**
- * 크롬이 받는 주소 패턴인가. 거절하는 것이 확실할 때만 false 다 — 멀쩡한 확장을 막지 않는다.
+ * 크롬이 받는 주소 패턴인가. 멀쩡한 확장을 막지 않도록, 거절하는 것을 확인한 꼴만 false 다.
  * use: 'content' 콘텐츠 스크립트 · 'resource' web_accessible_resources(경로가 '/*' 여야 한다) · 'connect' externally_connectable
  */
 function isPattern(pattern, use) {
   if (pattern === '<all_urls>') return true
   if (typeof pattern !== 'string') return false
-  if (/^file:\/\//i.test(pattern)) return use === 'resource' ? /^file:\/\/([^/]*\/)?\*$/i.test(pattern) : pattern.length > 'file://'.length
-  const parts = /^(\*|[a-z][a-z0-9+.-]*):\/\/(?:\*|\[[0-9a-f:.]+\]|(?:\*\.)?[^/*:@?#[\]]+)(?::(\*|\d+))?(\/.*)$/is.exec(pattern)
-  if (!parts) return false
-  const [, scheme, port = '*', path] = parts
+  if (use !== 'content' && EITHER.test(pattern)) return true
+  if (pattern.startsWith('file://')) return use === 'resource' ? /^file:\/\/([^/]*\/)?\*$/.test(pattern) : pattern !== 'file://'
+  const parts = /^([^:]*):\/\/(?:\*|(\[[^\]]*\])|(?:\*\.)?([^/*:@?#[\]\\\x00-\x1f]+))(?::(\*|\d+))?(\/.*)$/s.exec(pattern)
+  if (!parts || !SITE.test(parts[1])) {
+    // 'data:*' 처럼 호스트가 없는 주소는 externally_connectable 만 받는다.
+    const [, scheme] = /^([^:]*):(?!\/\/)./s.exec(pattern) ?? []
+    return use === 'connect' && scheme !== undefined && !SITE.test(scheme)
+  }
+  const [, scheme, ipv6, host = ipv6 ?? 'x', port = '*', path] = parts
+  // 크롬은 빈칸과 잘못된 퓨니코드를 받아 주지만 Node 의 URL 은 거절한다.
+  if (!URL.canParse(`http://${host.replace(/ |%20|xn--/gi, 'x')}/`)) return false
   // '*://' 는 포트를 정할 수 없다.
   if (port !== '*' && (scheme === '*' || Number(port) > 65535)) return false
   if (use === 'resource' && path !== '/*') return false
@@ -102,22 +114,26 @@ function isChromeText(body) {
 
 /** 파일이 다 있어도 크롬이 새로고침 때 거절하고 확장을 꺼 버리는 것들. read 는 매니페스트에 적힌 경로로 내용을 읽는다. */
 function rejected(manifest, read) {
+  const problems = []
+  if (!isVersion(manifest.version)) problems.push(`version 은 점으로 이은 숫자 1~4개다: ${JSON.stringify(manifest.version)}`)
+  const look = (key, patterns, use) => {
+    if (!Array.isArray(patterns ?? [])) return problems.push(`${key} 가 배열이 아니다: ${JSON.stringify(patterns)}`)
+    for (const p of patterns ?? []) if (!isPattern(p, use)) problems.push(`${key} 의 주소 패턴: ${JSON.stringify(p)}`)
+  }
   const scripts = manifest.content_scripts ?? []
-  const patterns = [
-    ...scripts.flatMap((c) => [...(c.matches ?? []), ...(c.exclude_matches ?? [])]).map((p) => ['content_scripts', p, 'content']),
-    ...(manifest.web_accessible_resources ?? []).flatMap((w) => w.matches ?? []).map((p) => ['web_accessible_resources', p, 'resource']),
-    ...(manifest.externally_connectable?.matches ?? []).map((p) => ['externally_connectable', p, 'connect']),
-  ]
-  const texts = new Set(scripts.flatMap((c) => [...(c.js ?? []), ...(c.css ?? [])]).filter((p) => !p.includes('*')).map(toPath))
-  return [
-    ...(isVersion(manifest.version) ? [] : [`version 은 점으로 이은 숫자 1~4개다: ${JSON.stringify(manifest.version)}`]),
-    ...patterns.filter(([, p, use]) => !isPattern(p, use)).map(([key, p]) => `${key} 의 주소 패턴: ${JSON.stringify(p)}`),
-    ...[...texts].filter((p) => !isChromeText(read(p))).map((p) => `UTF-8 로 읽을 수 없는 글자가 든 콘텐츠 스크립트: ${p}`),
-  ]
+  for (const c of scripts) {
+    look('content_scripts.matches', c.matches, 'content')
+    look('content_scripts.exclude_matches', c.exclude_matches, 'content')
+  }
+  for (const w of manifest.web_accessible_resources ?? []) look('web_accessible_resources.matches', w.matches, 'resource')
+  look('externally_connectable.matches', manifest.externally_connectable?.matches, 'connect')
+  const texts = scripts.flatMap((c) => [...(c.js ?? []), ...(c.css ?? [])]).filter((p) => !p.includes('*'))
+  for (const p of new Set(texts.map(toPath))) if (!isChromeText(read(p))) problems.push(`UTF-8 로 읽을 수 없는 글자가 든 콘텐츠 스크립트: ${p}`)
+  return problems
 }
 
 // web_accessible_resources 의 matches 는 경로가 '/*' 여야 한다.
-const toOrigin = (pattern) => pattern.replace(/^([^:]+:\/\/[^/]*)\/.*$/s, '$1/*')
+const toOrigin = (pattern) => (pattern.startsWith('file:') ? 'file:///*' : pattern.replace(/^([^:]+:\/\/[^/]*)\/.*$/s, '$1/*'))
 
 // 앞서 이 도구가 넣은 파일 가운데 이번에 없는 것만 지운다. 비게 된 폴더도 치워야 같은 이름의 파일이 들어올 수 있다.
 function removeOld(target, before, files) {
