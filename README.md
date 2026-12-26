@@ -85,6 +85,7 @@ document.documentElement.getAttribute('data-dev-reload-my-extension')
 
 - 신호를 받는 주소는 확장의 `content_scripts` 주소와 같습니다. 콘텐츠 스크립트가 없는 확장은 `http://localhost/*` 와 `http://127.0.0.1/*` 입니다. `--match <주소 패턴>` 으로 바꿀 수 있고 여러 번 줄 수 있습니다.
 - 확장이 여럿이면 `--name` 이 맞는 것만 새로고침됩니다.
+- Claude in Chrome 으로 신호를 보내면 그 호출이 `Cannot access a chrome-extension:// URL of different extension` 오류로 끝날 수 있습니다. 신호는 전달됐으니 다시 보내지 말고, 새 탭에서 빌드 값을 확인하세요.
 - `chrome://extensions` 에는 버전이 `1.2.3-dev (2026-01-01 09:00 UTC)` 로 보입니다.
 
 ## 스토어용에 섞이지 않게
@@ -110,7 +111,7 @@ ext-dev-reload check my-extension-1.2.3.zip
 
 ## 확인한 것과 확인하지 못한 것
 
-Windows 의 크로미움에서 확인했습니다: 매니페스트가 바뀐 빌드, 빌드 도구가 없는 확장, 콘텐츠 스크립트가 없는 확장, 서비스 워커가 깨진 빌드, 확장이 둘일 때, CSP 와 COEP 가 엄격한 페이지.
+Windows 의 크로미움에서 확인했습니다: 매니페스트가 바뀐 빌드, 빌드 도구가 없는 확장, 콘텐츠 스크립트가 없는 확장, 서비스 워커가 깨진 빌드, 확장이 둘일 때, CSP 와 COEP 가 엄격한 페이지. Windows 의 Chrome 에서는 같은 버전의 확장 하나를 다시 빌드해 새로고침하는 것까지 확인했습니다.
 
 확인하지 못했습니다:
 
