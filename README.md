@@ -85,7 +85,7 @@ document.documentElement.getAttribute('data-dev-reload-my-extension')
 
 - 신호를 받는 주소는 확장의 `content_scripts` 주소와 같습니다. 콘텐츠 스크립트가 없는 확장은 `http://localhost/*` 와 `http://127.0.0.1/*` 입니다. `--match <주소 패턴>` 으로 바꿀 수 있고 여러 번 줄 수 있습니다.
 - 확장이 여럿이면 `--name` 이 맞는 것만 새로고침됩니다.
-- Claude in Chrome 으로 신호를 보내면 그 호출이 `Cannot access a chrome-extension:// URL of different extension` 오류로 끝날 수 있습니다. 신호는 전달됐으니 다시 보내지 말고, 새 탭에서 빌드 값을 확인하세요.
+- Claude in Chrome 으로 신호를 보내면 그 호출이 `Cannot access a chrome-extension:// URL of different extension` 오류로 끝날 수 있습니다. 새로 연 탭에서 처음 보낸 신호라면 전달된 것이니, 새 탭을 열어 빌드 값을 확인하세요. 신호를 보낸 탭은 그 도구로 더 읽지 못하고 다음 신호도 전달하지 못합니다. 신호는 매번 새로 연 탭에서 보내고, 새 탭의 값이 그대로면 그 새 탭에서 다시 보냅니다.
 - `chrome://extensions` 에는 버전이 `1.2.3-dev (2026-01-01 09:00 UTC)` 로 보입니다.
 
 ## 스토어용에 섞이지 않게
@@ -152,7 +152,9 @@ document.dispatchEvent(new Event('dev-reload:my-extension'))
 document.documentElement.getAttribute('data-dev-reload-my-extension')
 ```
 
-`ext-dev-reload check <folder | zip>` exits with 1 if files, code or manifest entries from a development build are left in a store package. Permissions are never changed. Tested on Chromium for Windows only. CLI messages are in Korean. Maintained by one person in spare time, so not every request can be taken on.
+`ext-dev-reload check <folder | zip>` exits with 1 if files, code or manifest entries from a development build are left in a store package. Permissions are never changed. With Claude in Chrome, the call that sends the event may end with `Cannot access a chrome-extension:// URL of different extension`. If it was the first event from a freshly opened tab, it was delivered: open a new tab and check the build value. Send every event from a freshly opened tab.
+
+Tested on Chromium for Windows, and on Chrome for Windows with one extension rebuilt at the same version. CLI messages are in Korean. Maintained by one person in spare time, so not every request can be taken on.
 
 ## License
 
