@@ -1,6 +1,6 @@
 {
   "name": "@west-duo/ext-dev-reload",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Reload an unpacked Chrome extension (MV3) from a web page: 크롬 확장 개발용 새로고침, 빌드 도구 무관. Zero dependencies.",
   "license": "MIT",
   "author": "seominugi",

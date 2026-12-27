@@ -54,16 +54,21 @@ if (realUrl) {
   const blank = { contentType: 'text/html', body: '<!doctype html><title>시험</title><body>' }
   await context.route((url) => url.origin === new URL(realUrl).origin, (route) => route.fulfill(blank))
 }
+// 바쁜 PC 에서는 첫 페이지가 30초를 넘긴다. 시험을 시작하기 전에 한 번 열어 두고 제한을 늘린다.
+context.setDefaultNavigationTimeout(90_000)
+const warm = await context.newPage()
+await warm.goto(base)
+await warm.close()
 // 압축해제 확장은 개발자 모드가 켜져 있어야 새로고침 뒤에도 살아 있다(꺼져 있으면 크롬이 확장을 끈다).
 const settings = await context.newPage()
 await settings.goto('chrome://extensions')
 await settings.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }))
 const versionOf = (name) => settings.evaluate(async (n) => (await chrome.developerPrivate.getExtensionsInfo()).find((e) => e.name === n)?.version, name)
 
-// 새 탭을 열어 <html> 의 속성을 읽는다. 확장이 뜨는 중일 수 있어 원하는 값이 될 때까지 최대 10초 기다린다.
+// 새 탭을 열어 <html> 의 속성을 읽는다. 확장이 뜨는 중일 수 있어 원하는 값이 될 때까지 최대 30초 기다린다.
 async function read(attributes, until = () => true, url = base) {
   let seen
-  for (const end = Date.now() + 10_000; Date.now() < end; await sleep(200)) {
+  for (const end = Date.now() + 30_000; Date.now() < end; await sleep(200)) {
     const page = await context.newPage()
     await page.goto(url)
     await page.waitForTimeout(150)
@@ -87,6 +92,13 @@ const scenarios = {
   async '빌드 도구 없는 확장 · 매니페스트 변경 · 신호 전후 · 옛 탭 표시'() {
     const a = first.plain
     const both = ['data-app-plain', a.attribute]
+    assert.deepEqual(await read(both), ['1.0', a.build])
+    // 잘못된 새 판을 거절해도 정상 판과 그 다음 새로고침 신호가 살아 있어야 한다.
+    const current = () => readFileSync(join(out.plain, 'manifest.json'), 'utf8')
+    const before = current()
+    const bad = fixture('plain', '1.1', { content: false, manifest: { content_scripts: [{ matches: [], js: ['app-1.1.js'] }] } })
+    assert.throws(() => apply(bad, { name: 'plain', out: out.plain }), /content_scripts.matches/)
+    assert.equal(current(), before)
     assert.deepEqual(await read(both), ['1.0', a.build])
     const b = stamp('plain', '2.0')
     assert.notEqual(a.build, b.build)
