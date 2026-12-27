@@ -141,6 +141,17 @@ test('apply: 파일이 다 있어도 크롬이 거절하는 글자·주소 패�
   )
   each(open, ['https://a.example/x/*', 'htps://a.example/*', 'moz-extension://*/*', 'data:*'], ['ws://a.example/*', 'chrome://*/*', 'chrome-extension://*/*', 'file:///*'])
   each(connect, ['https://a.example', 'htps://a.example/*', 'http:*'], ['https://*.a.example/*', 'about:blank', 'data:*'])
+  for (const make of [at, open, connect]) {
+    each(make, ['https://./*', 'http://.../*', 'http://%2E/*', 'http://한.xn--a/*'], ['https://example.com./*', 'http://a.example:+80/*', 'http://xn--bcher-kva.한/*'])
+  }
+  each(open, ['edge:', 'edge://', 'edge://a/x', 'chrome-distiller:*'], ['edge://settings/*', 'chrome-distiller://a/*'])
+  each(connect, ['edge:', 'edge://', 'chrome-distiller:', 'blob:https://a/*'], ['edge:*', 'chrome-distiller:*', 'blob:*'])
+  for (const matches of [undefined, null, []]) {
+    assert.throws(() => run({ content_scripts: [{ matches, js: ['app.js'] }] }), /content_scripts.matches/)
+  }
+  assert.throws(() => run({ externally_connectable: { matches: null } }), /externally_connectable.matches/)
+  run({ content_scripts: [{ matches: ['https://a.example/*'], exclude_matches: [], js: ['app.js'] }] })
+  run({ content_scripts: [], web_accessible_resources: [{ resources: ['app.js'], extension_ids: ['*'] }] })
   assert.throws(() => run({ version: 'x', externally_connectable: { matches: 'https://a.example/*' } }), /version 은.*\n.*externally_connectable.matches 가 배열이 아니다/)
   run({ host_permissions: ['잘못된 주소'] }) // 크롬은 경고만 하고 올린다
 

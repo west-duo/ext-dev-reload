@@ -93,6 +93,13 @@ const scenarios = {
     const a = first.plain
     const both = ['data-app-plain', a.attribute]
     assert.deepEqual(await read(both), ['1.0', a.build])
+    // 잘못된 새 판을 거절해도 정상 판과 그 다음 새로고침 신호가 살아 있어야 한다.
+    const current = () => readFileSync(join(out.plain, 'manifest.json'), 'utf8')
+    const before = current()
+    const bad = fixture('plain', '1.1', { content: false, manifest: { content_scripts: [{ matches: [], js: ['app-1.1.js'] }] } })
+    assert.throws(() => apply(bad, { name: 'plain', out: out.plain }), /content_scripts.matches/)
+    assert.equal(current(), before)
+    assert.deepEqual(await read(both), ['1.0', a.build])
     const b = stamp('plain', '2.0')
     assert.notEqual(a.build, b.build)
     await sleep(1500)

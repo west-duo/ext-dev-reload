@@ -74,8 +74,20 @@ function isIgnored(dir) {
 
 // 'scheme://호스트/경로' 꼴로 적는 스킴. 아래 규칙은 모두 Windows 의 크로미움과 Edge 에 실제로 올려 보고 맞췄다.
 const SITE = /^(\*|https?|ftp|wss?|file|filesystem|chrome(-(extension|untrusted|search|error|native))?|devtools|isolated-app)$/i
-// 크로미움과 Edge 의 판정이 서로 다른 스킴. 한쪽은 받으므로 막지 않는다.
-const EITHER = /^(edge|chrome-distiller):/i
+// 한쪽 브라우저에서는 호스트를 쓰고 다른 쪽에서는 쓰지 않는다. 어느 쪽이든 형식은 검사한다.
+const EITHER = /^(edge|read|chrome-distiller)$/i
+
+function validHost(host) {
+  // ASCII만 있으면 크롬은 잘못된 퓨니코드도 문자 그대로 받는다. 다국어 도메인은 원래 레이블로 검사한다.
+  const normalized = host.replace(/\p{Zs}|%20/gu, 'x')
+  const candidate = /^[\x00-\x7f]*$/.test(normalized) ? normalized.replace(/xn--/gi, 'x') : normalized
+  try {
+    // 정규화한 뒤 끝의 점을 모두 빼면 비는 호스트는 Edge에서 확장을 끈다. example.com. 은 유효하다.
+    return /[^.]/.test(new URL('http://' + candidate + '/').hostname)
+  } catch {
+    return false
+  }
+}
 
 /**
  * 크롬이 받는 주소 패턴인가. 멀쩡한 확장을 막지 않도록, 거절하는 것을 확인한 꼴만 false 다.
@@ -84,17 +96,16 @@ const EITHER = /^(edge|chrome-distiller):/i
 function isPattern(pattern, use) {
   if (pattern === '<all_urls>') return true
   if (typeof pattern !== 'string') return false
-  if (use !== 'content' && EITHER.test(pattern)) return true
   if (pattern.startsWith('file://')) return use === 'resource' ? /^file:\/\/([^/]*\/)?\*$/.test(pattern) : pattern !== 'file://'
-  const parts = /^([^:]*):\/\/(?:\*|(\[[^\]]*\])|(?:\*\.)?([^/*:@?#[\]\\\x00-\x1f]+))(?::(\*|\d+))?(\/.*)$/s.exec(pattern)
-  if (!parts || !SITE.test(parts[1])) {
+  if (!pattern.includes('://')) {
     // 'data:*' 처럼 호스트가 없는 주소는 externally_connectable 만 받는다.
-    const [, scheme] = /^([^:]*):(?!\/\/)./s.exec(pattern) ?? []
+    const [, scheme] = /^([^:]+):./s.exec(pattern) ?? []
     return use === 'connect' && scheme !== undefined && !SITE.test(scheme)
   }
+  const parts = /^([^:]+):\/\/(?:\*|(\[[^\]]*\])|(?:\*\.)?([^/*:@?#[\]\\\x00-\x1f]+))(?::(\*|\+?\d+|-0+))?(\/.*)$/s.exec(pattern)
+  if (!parts || (!SITE.test(parts[1]) && !EITHER.test(parts[1]))) return false
   const [, scheme, ipv6, host = ipv6 ?? 'x', port = '*', path] = parts
-  // 크롬은 빈칸과 잘못된 퓨니코드를 받아 주지만 Node 의 URL 은 거절한다.
-  if (!URL.canParse(`http://${host.replace(/ |%20|xn--/gi, 'x')}/`)) return false
+  if (!validHost(host)) return false
   // '*://' 는 포트를 정할 수 없다.
   if (port !== '*' && (scheme === '*' || Number(port) > 65535)) return false
   if (use === 'resource' && path !== '/*') return false
@@ -116,16 +127,21 @@ function isChromeText(body) {
 function rejected(manifest, read) {
   const problems = []
   if (!isVersion(manifest.version)) problems.push(`version 은 점으로 이은 숫자 1~4개다: ${JSON.stringify(manifest.version)}`)
-  const look = (key, patterns, use) => {
-    if (!Array.isArray(patterns ?? [])) return problems.push(`${key} 가 배열이 아니다: ${JSON.stringify(patterns)}`)
-    for (const p of patterns ?? []) if (!isPattern(p, use)) problems.push(`${key} 의 주소 패턴: ${JSON.stringify(p)}`)
+  const look = (key, patterns, use, required = false) => {
+    if (patterns === undefined && !required) return
+    if (!Array.isArray(patterns)) return problems.push(`${key} 가 배열이 아니다: ${JSON.stringify(patterns)}`)
+    if (required && !patterns.length) problems.push(`${key} 에 주소 패턴이 하나 이상 필요하다`)
+    for (const p of patterns) if (!isPattern(p, use)) problems.push(`${key} 의 주소 패턴: ${JSON.stringify(p)}`)
   }
   const scripts = manifest.content_scripts ?? []
   for (const c of scripts) {
-    look('content_scripts.matches', c.matches, 'content')
+    look('content_scripts.matches', c.matches, 'content', true)
     look('content_scripts.exclude_matches', c.exclude_matches, 'content')
   }
-  for (const w of manifest.web_accessible_resources ?? []) look('web_accessible_resources.matches', w.matches, 'resource')
+  for (const w of manifest.web_accessible_resources ?? []) {
+    if (w.extension_ids === undefined && w.matches === undefined) problems.push('web_accessible_resources 에 matches 또는 extension_ids 가 필요하다')
+    look('web_accessible_resources.matches', w.matches, 'resource')
+  }
   look('externally_connectable.matches', manifest.externally_connectable?.matches, 'connect')
   const texts = scripts.flatMap((c) => [...(c.js ?? []), ...(c.css ?? [])]).filter((p) => !p.includes('*'))
   for (const p of new Set(texts.map(toPath))) if (!isChromeText(read(p))) problems.push(`UTF-8 로 읽을 수 없는 글자가 든 콘텐츠 스크립트: ${p}`)

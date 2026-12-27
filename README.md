@@ -119,6 +119,8 @@ ext-dev-reload check my-extension-1.2.3.zip
 - `content_scripts`·`web_accessible_resources`·`externally_connectable` 의 주소 패턴이 틀린 빌드
 - `version` 이 점으로 이은 숫자 1~4개가 아닌 빌드
 
+크로미움과 Edge에서 주소를 읽는 방식이 일부 다릅니다. `edge:`, `read:`, `chrome-distiller:`는 한쪽에서 쓸 수 있는 형식을 허용합니다. 호스트가 점으로만 된 주소는 Edge에서 확장이 꺼져 차단합니다. 국제화 도메인 등 일부 특수한 주소는 브라우저와 검사 결과가 다를 수 있습니다.
+
 이 밖의 이유로 확장이 꺼졌다면 원인을 고쳐 다시 빌드한 뒤, `chrome://extensions` 에서 그 확장의 새로고침 버튼을 한 번 누르세요. 그 뒤로는 다시 신호로 새로고침할 수 있습니다.
 
 ## 확인한 것과 확인하지 못한 것
